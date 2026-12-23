@@ -131,7 +131,6 @@ const TYP = {
   sibe:            { label:"SiBe",            color:C.amber,  bg:"#fffbeb" },
 };
 // Auswahl im Formular; die übrigen TYP-Einträge braucht die Anzeige von Altbuchungen und Wochenplanung.
-// Die letzten vier verbucht der DB-Trigger hw_direkt_verbuchen sofort ins Controlling.
 const AUSWAHL = ["baustelle", "ticket", "tickets", "dguv", "rufbereitschaft", "osmose", "medizintechnik", "sibe"];
 const ST = {
   offen:     { label:"Offen",     bg:"#fffbeb", color:"#b45309" },
@@ -1066,7 +1065,7 @@ function AdminDashboard({ onLogout }) {
           }
         }
       } else {
-        const pre = e.typ==="ticket"?"Ticket":e.typ==="dguv"?"DGUV":"Sonstiges";
+        const pre = e.typ==="baustelle" ? "Sonstiges" : TYP[e.typ]?.label || "Sonstiges";
         await ctrlWrite("interne_stunden",{employee_id:e.controlling_employee_id,datum:e.datum,stunden:e.stunden,beschreibung:`${pre} – ${e.beschreibung||e.mitarbeiter_name}`});
       }
       await appApi(`hw_zeiteintraege?id=eq.${e.id}`,{method:"PATCH",body:JSON.stringify({status:"verbucht",bearbeitet_am:new Date().toISOString()})});
