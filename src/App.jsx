@@ -129,16 +129,17 @@ const TYP = {
   osmose:          { label:"Osmoseanlage",    color:C.accent, bg:"#eff6ff" },
   medizintechnik:  { label:"Medizintechnik",  color:C.purple, bg:"#f5f3ff" },
   sibe:            { label:"SiBe",            color:C.amber,  bg:"#fffbeb" },
+  containerrunde:  { label:"Containerrunde",  color:C.cyan,   bg:"#ecfeff" },
 };
 // Auswahl im Formular; die übrigen TYP-Einträge braucht die Anzeige von Altbuchungen und Wochenplanung.
-const AUSWAHL = ["baustelle", "ticket", "tickets", "dguv", "rufbereitschaft", "osmose", "medizintechnik", "sibe"];
+const AUSWAHL = ["baustelle", "containerrunde", "tickets", "dguv", "rufbereitschaft", "osmose", "medizintechnik", "sibe"];
 const ST = {
   offen:     { label:"Offen",     bg:"#fffbeb", color:"#b45309" },
   genehmigt: { label:"Genehmigt", bg:"#f0fdf4", color:"#065f46" },
   abgelehnt: { label:"Abgelehnt", bg:"#fef2f2", color:"#991b1b" },
   verbucht:  { label:"Verbucht",  bg:"#eff6ff", color:"#1d4ed8" },
 };
-const ICONS = { baustelle:"🏗️", ticket:"🎫", dguv:"🦺", sonstiges:"📋", rufbereitschaft:"📞", osmose:"💧", medizintechnik:"🩺", sibe:"💡" };
+const ICONS = { baustelle:"🏗️", ticket:"🎫", tickets:"🎫", dguv:"🦺", sonstiges:"📋", rufbereitschaft:"📞", osmose:"💧", medizintechnik:"🩺", sibe:"💡", containerrunde:"🚛" };
 const FONT  = "'Inter', system-ui, sans-serif";
 const inp   = { width:"100%", padding:"11px 14px", border:`1.5px solid ${C.border2}`, borderRadius:10, fontSize:14, background:C.card, color:C.text, boxSizing:"border-box", fontFamily:"inherit", outline:"none" };
 
