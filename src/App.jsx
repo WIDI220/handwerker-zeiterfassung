@@ -125,14 +125,21 @@ const TYP = {
   extern:    { label:"Ext. Ticket",     color:"#e11d48", bg:"#fff1f2" },
   intern:    { label:"Intern",          color:C.purple,  bg:"#f5f3ff" },
   begehung:  { label:"Begehung",        color:C.amber,   bg:"#fffbeb" },
+  rufbereitschaft: { label:"Rufbereitschaft", color:C.red,    bg:"#fef2f2" },
+  osmose:          { label:"Osmoseanlage",    color:C.accent, bg:"#eff6ff" },
+  medizintechnik:  { label:"Medizintechnik",  color:C.purple, bg:"#f5f3ff" },
+  sibe:            { label:"SiBe",            color:C.amber,  bg:"#fffbeb" },
 };
+// Auswahl im Formular; die übrigen TYP-Einträge braucht die Anzeige von Altbuchungen und Wochenplanung.
+// Die letzten vier verbucht der DB-Trigger hw_direkt_verbuchen sofort ins Controlling.
+const AUSWAHL = ["baustelle", "ticket", "tickets", "dguv", "rufbereitschaft", "osmose", "medizintechnik", "sibe"];
 const ST = {
   offen:     { label:"Offen",     bg:"#fffbeb", color:"#b45309" },
   genehmigt: { label:"Genehmigt", bg:"#f0fdf4", color:"#065f46" },
   abgelehnt: { label:"Abgelehnt", bg:"#fef2f2", color:"#991b1b" },
   verbucht:  { label:"Verbucht",  bg:"#eff6ff", color:"#1d4ed8" },
 };
-const ICONS = { baustelle:"🏗️", ticket:"🎫", dguv:"🦺", sonstiges:"📋" };
+const ICONS = { baustelle:"🏗️", ticket:"🎫", dguv:"🦺", sonstiges:"📋", rufbereitschaft:"📞", osmose:"💧", medizintechnik:"🩺", sibe:"💡" };
 const FONT  = "'Inter', system-ui, sans-serif";
 const inp   = { width:"100%", padding:"11px 14px", border:`1.5px solid ${C.border2}`, borderRadius:10, fontSize:14, background:C.card, color:C.text, boxSizing:"border-box", fontFamily:"inherit", outline:"none" };
 
@@ -776,7 +783,7 @@ function NeuerEintrag({ user, onSuccess, onCancel }) {
         {/* Typ */}
         <Section title="Was hast du gemacht?">
           <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:10 }}>
-            {Object.entries(TYP).map(([k, cfg]) => (
+            {AUSWAHL.map(k => [k, TYP[k]]).map(([k, cfg]) => (
               <button key={k} type="button" onClick={() => set("typ", k)} style={{
                 padding:"14px 12px", border:`2px solid ${form.typ===k ? cfg.color : C.border2}`,
                 borderRadius:12, background:form.typ===k ? cfg.color+"12" : C.card,
