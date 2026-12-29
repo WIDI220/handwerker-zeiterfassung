@@ -1048,31 +1048,9 @@ function AdminDashboard({ onLogout }) {
     const e = eintraege.find(x => x.id === verbId); if(!e) return;
     setVerbLoad(true); setVerbErr("");
     try {
-      if (e.typ === "baustelle" && e.controlling_baustelle_id) {
-        const r = await fetch(`${CTRL_URL}/rest/v1/bs_stundeneintraege`, { method:"POST", headers:{...(await authHeaders()),"Content-Type":"application/json",Prefer:"return=minimal"}, body:JSON.stringify({baustelle_id:e.controlling_baustelle_id,mitarbeiter_id:e.controlling_employee_id,datum:e.datum,stunden:e.stunden,beschreibung:e.beschreibung||`App: ${e.mitarbeiter_name}`}) });
-        if (!r.ok) throw new Error("Fehler beim Schreiben");
-
-        // Fotos verbuchen (neues Format + Legacy-Kompatibilität)
-        const fotosArr = (e.fotos && Array.isArray(e.fotos) && e.fotos.length > 0)
-          ? e.fotos
-          : [
-              ...(e.foto_vorher  ? [{ url: e.foto_vorher,  label: "Vorher"  }] : []),
-              ...(e.foto_nachher ? [{ url: e.foto_nachher, label: "Nachher" }] : []),
-            ];
-
-        for (const f of fotosArr) {
-          try {
-            await ctrlWrite("bs_fotos", { baustelle_id:e.controlling_baustelle_id, url:f.url, kategorie:f.label.toLowerCase(), datum:e.datum, hochgeladen_von:e.controlling_employee_id, beschreibung:`${f.label} – ${e.mitarbeiter_name}` });
-          } catch(fotoErr) {
-            console.warn('Foto konnte nicht verbucht werden:', f.url, fotoErr.message);
-          }
-        }
-      } else {
-        const pre = e.typ==="baustelle" ? "Sonstiges" : TYP[e.typ]?.label || "Sonstiges";
-        // passt bei Tätigkeiten auch die Wochenplanung an und setzt den Status auf verbucht
-        await ctrlWrite("rpc/hw_verbuchen_intern", { p_id:e.id, p_taetigkeit:pre });
-      }
-      if (e.typ === "baustelle" && e.controlling_baustelle_id) await appApi(`hw_zeiteintraege?id=eq.${e.id}`,{method:"PATCH",body:JSON.stringify({status:"verbucht",bearbeitet_am:new Date().toISOString()})});
+      // Stunden, Fotos, Wochenplanung und Status in einem Schritt; eine vorhandene Planung wird ersetzt
+      const taetigkeit = e.typ==="baustelle" ? "Sonstiges" : TYP[e.typ]?.label || "Sonstiges";
+      await ctrlWrite("rpc/hw_verbuchen", { p_id:e.id, p_taetigkeit:taetigkeit });
       setVerbId(null); load();
     } catch(er) { setVerbErr(er.message); }
     finally { setVerbLoad(false); }
