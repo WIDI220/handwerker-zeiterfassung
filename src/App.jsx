@@ -132,6 +132,7 @@ const TYP = {
   containerrunde:  { label:"Containerrunde",  color:C.cyan,   bg:"#ecfeff" },
   spuelungen_vertretung: { label:"Spülungen Vertretung", color:C.green, bg:"#f0fdf4" },
   tuerpruefungen:  { label:"Türprüfungen",    color:C.accent, bg:"#eff6ff" },
+  feiertag:        { label:"Feiertag",        color:C.purple, bg:"#f5f3ff" },
 };
 // Auswahl im Formular; die übrigen TYP-Einträge braucht die Anzeige von Altbuchungen und Wochenplanung.
 const AUSWAHL = ["baustelle", "containerrunde", "tickets", "dguv", "rufbereitschaft", "osmose", "medizintechnik", "sibe", "spuelungen_vertretung", "tuerpruefungen"];
@@ -141,7 +142,7 @@ const ST = {
   abgelehnt: { label:"Abgelehnt", bg:"#fef2f2", color:"#991b1b" },
   verbucht:  { label:"Verbucht",  bg:"#eff6ff", color:"#1d4ed8" },
 };
-const ICONS = { baustelle:"🏗️", ticket:"🎫", tickets:"🎫", dguv:"🦺", sonstiges:"📋", rufbereitschaft:"📞", osmose:"💧", medizintechnik:"🩺", sibe:"💡", containerrunde:"🚛", spuelungen_vertretung:"🚿", tuerpruefungen:"🚪" };
+const ICONS = { baustelle:"🏗️", ticket:"🎫", tickets:"🎫", dguv:"🦺", sonstiges:"📋", rufbereitschaft:"📞", osmose:"💧", medizintechnik:"🩺", sibe:"💡", containerrunde:"🚛", spuelungen_vertretung:"🚿", tuerpruefungen:"🚪", feiertag:"🎉" };
 const FONT  = "'Inter', system-ui, sans-serif";
 const inp   = { width:"100%", padding:"11px 14px", border:`1.5px solid ${C.border2}`, borderRadius:10, fontSize:14, background:C.card, color:C.text, boxSizing:"border-box", fontFamily:"inherit", outline:"none" };
 
@@ -886,7 +887,6 @@ function getNRWFeiertage(year) {
   const fmt = (dt) => `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`;
   return {
     [`${year}-01-01`]:"Neujahr",
-    [`${year}-01-06`]:"Heilige Drei Könige",
     [`${year}-05-01`]:"Tag der Arbeit",
     [`${year}-10-03`]:"Tag der Deutschen Einheit",
     [`${year}-11-01`]:"Allerheiligen",
@@ -1069,9 +1069,10 @@ function AdminDashboard({ onLogout }) {
         }
       } else {
         const pre = e.typ==="baustelle" ? "Sonstiges" : TYP[e.typ]?.label || "Sonstiges";
-        await ctrlWrite("interne_stunden",{employee_id:e.controlling_employee_id,datum:e.datum,stunden:e.stunden,beschreibung:`${pre} – ${e.beschreibung||e.mitarbeiter_name}`});
+        // passt bei Tätigkeiten auch die Wochenplanung an und setzt den Status auf verbucht
+        await ctrlWrite("rpc/hw_verbuchen_intern", { p_id:e.id, p_taetigkeit:pre });
       }
-      await appApi(`hw_zeiteintraege?id=eq.${e.id}`,{method:"PATCH",body:JSON.stringify({status:"verbucht",bearbeitet_am:new Date().toISOString()})});
+      if (e.typ === "baustelle" && e.controlling_baustelle_id) await appApi(`hw_zeiteintraege?id=eq.${e.id}`,{method:"PATCH",body:JSON.stringify({status:"verbucht",bearbeitet_am:new Date().toISOString()})});
       setVerbId(null); load();
     } catch(er) { setVerbErr(er.message); }
     finally { setVerbLoad(false); }
