@@ -109,6 +109,26 @@ const uploadFoto = async (file, userId) => {
   return `${APP_URL}/storage/v1/object/public/fotos/${path}`;
 };
 
+// ── Push-Benachrichtigungen ───────────────────────────────────
+const PUSH_OK = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+if (PUSH_OK) navigator.serviceWorker.register("/sw.js").catch(() => {});
+const rpc = (name, body = {}) => appApi(`rpc/${name}`, { method:"POST", body:JSON.stringify(body) });
+const schluesselBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+
+// Meldet dieses Tablet für den angemeldeten Mitarbeiter an (auch nach einem Nutzerwechsel)
+const pushAnmelden = async () => {
+  const reg = await navigator.serviceWorker.ready;
+  const abo = await reg.pushManager.getSubscription()
+    || await reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey:schluesselBytes(await rpc("push_public_key")) });
+  const { endpoint, keys } = abo.toJSON();
+  await rpc("push_abo_speichern", { p_endpoint:endpoint, p_p256dh:keys.p256dh, p_auth:keys.auth });
+};
+// Beim Abmelden soll das Tablet keine Aufgaben des bisherigen Mitarbeiters mehr anzeigen
+const pushAbmelden = async () => {
+  const abo = PUSH_OK && await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
+  if (abo) await rpc("push_abo_loeschen", { p_endpoint:abo.endpoint });
+};
+
 // ── Design tokens ─────────────────────────────────────────────
 const C = {
   navy:"#0f1f3d", blue:"#1e3a5f", accent:"#2563eb", green:"#10b981",
@@ -717,9 +737,9 @@ function LoginScreen({ onLogin }) {
 // ═════════════════════════════════════════════════════════════
 // NEUER EINTRAG
 // ═════════════════════════════════════════════════════════════
-function NeuerEintrag({ user, onSuccess, onCancel }) {
+function NeuerEintrag({ user, vorgabe, onSuccess, onCancel }) {
   const [baustellen, setBaustellen] = useState([]);
-  const [form, setForm] = useState({ datum:new Date().toISOString().split("T")[0], typ:"", baustelle_id:"", beschreibung:"", stunden:"", material:"", material_kosten:"" });
+  const [form, setForm] = useState({ datum:new Date().toISOString().split("T")[0], typ:"", baustelle_id:"", beschreibung:"", stunden:"", material:"", material_kosten:"", ...vorgabe });
   const [fotos, setFotos]   = useState([]);
   const [saving, setSaving] = useState(false);
   const [err, setErr]       = useState("");
@@ -901,10 +921,160 @@ function getNRWFeiertage(year) {
 }
 
 // ═════════════════════════════════════════════════════════════
+// AUFGABEN (Mitarbeiter-Ansicht)
+// ═════════════════════════════════════════════════════════════
+const AST = {
+  offen:     { label:"Neu",        color:C.accent, bg:"#eff6ff" },
+  gesehen:   { label:"Offen",      color:C.text2,  bg:C.border  },
+  in_arbeit: { label:"In Arbeit",  color:"#b45309", bg:"#fffbeb" },
+  problem:   { label:"Problem",    color:"#b91c1c", bg:"#fef2f2" },
+  erledigt:  { label:"Erledigt",   color:"#047857", bg:"#ecfdf5" },
+};
+const heuteISO = () => new Date().toLocaleDateString("sv-SE", { timeZone:"Europe/Berlin" });
+const datumKurz = (iso) => new Date(iso + "T12:00").toLocaleDateString("de-DE", { weekday:"short", day:"2-digit", month:"2-digit" });
+
+function PushKarte() {
+  const [stand, setStand] = useState(PUSH_OK ? Notification.permission : "fehlt");
+  const [info, setInfo]   = useState("");
+  const einschalten = async () => {
+    setInfo("");
+    try {
+      const p = await Notification.requestPermission();
+      setStand(p);
+      if (p === "granted") { await pushAnmelden(); setInfo("Eingeschaltet."); }
+    } catch (e) { setInfo("Hat nicht geklappt: " + e.message); }
+  };
+  const testen = async () => {
+    try { await pushAnmelden(); await rpc("push_test"); setInfo("Test verschickt, er sollte in ein paar Sekunden ankommen."); }
+    catch (e) { setInfo("Hat nicht geklappt: " + e.message); }
+  };
+  const an = stand === "granted";
+  return (
+    <div className="card" style={{ padding:"14px 16px", background:an ? C.card : "#eff6ff", display:"flex", alignItems:"center", gap:12, flexWrap:"wrap" }}>
+      <p style={{ flex:1, minWidth:180, fontSize:13, color:C.text2, lineHeight:1.5 }}>
+        {an ? "🔔 Benachrichtigungen sind an."
+          : stand === "denied" ? "🔕 Benachrichtigungen sind blockiert. Tippe in Chrome neben der Adresse auf das Symbol, dann Berechtigungen, und erlaube sie."
+          : stand === "fehlt" ? "Dieser Browser kann keine Benachrichtigungen. Bitte die Zeiterfassung in Chrome öffnen."
+          : "🔔 Schalte Benachrichtigungen ein, damit du neue Aufgaben sofort siehst."}
+        {info && <strong style={{ display:"block", color:C.text }}>{info}</strong>}
+      </p>
+      {an && <button onClick={testen} className="btn-g" style={{ padding:"10px 14px", fontSize:13 }}>Testen</button>}
+      {stand === "default" && <button onClick={einschalten} className="btn-p" style={{ padding:"11px 16px", fontSize:14 }}>Einschalten</button>}
+    </div>
+  );
+}
+
+function AufgabeKarte({ z, user, onGemeldet, onStunden }) {
+  const [status, setStatus] = useState("");
+  const [text, setText]     = useState("");
+  const [fotos, setFotos]   = useState([]);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr]       = useState("");
+  const a = z.aufgaben, heute = heuteISO();
+  const meldungen = [...z.aufgaben_rueckmeldungen].sort((x, y) => y.erstellt_am.localeCompare(x.erstellt_am));
+  const fertig = z.status === "erledigt";
+  const ueberfaellig = !fertig && a.faellig_am && a.faellig_am < heute;
+  const heuteGemeldet = meldungen.some(m => m.datum === heute);
+  const st = AST[z.status];
+
+  const senden = async () => {
+    if (status === "problem" && !text.trim()) return setErr("Bitte das Problem kurz beschreiben");
+    setSaving(true); setErr("");
+    try {
+      const hochgeladen = [];
+      for (const f of fotos) hochgeladen.push({ url: await uploadFoto(f.file, user.id), label:f.label });
+      await rpc("aufgabe_rueckmelden", { p_zuweisung:z.id, p_status:status, p_text:text, p_fotos:hochgeladen });
+      setStatus(""); setText(""); setFotos([]);
+      onGemeldet();
+    } catch (e) { setErr(e.message); }
+    finally { setSaving(false); }
+  };
+
+  return (
+    <div className="card fade" style={{ padding:16 }}>
+      <div className="row" style={{ gap:8, flexWrap:"wrap", marginBottom:6 }}>
+        <Badge label={st.label} color={st.color} bg={st.bg} />
+        {a.typ && <Badge label={TYP[a.typ].label} color={TYP[a.typ].color} bg={TYP[a.typ].bg} />}
+        {a.ab_datum > heute && <Badge label={`ab ${datumKurz(a.ab_datum)}`} color={C.text2} bg={C.border} />}
+        {a.faellig_am && <Badge label={`${ueberfaellig ? "Überfällig seit" : "bis"} ${datumKurz(a.faellig_am)}`} color={ueberfaellig ? "#b91c1c" : C.text2} bg={ueberfaellig ? "#fef2f2" : C.border} />}
+      </div>
+      <h3 style={{ fontSize:16, fontWeight:700, color:C.text }}>{a.titel}</h3>
+      {a.baustellen && <p style={{ fontSize:13, color:C.text2, marginTop:2 }}>{a.baustellen.name}</p>}
+      {a.beschreibung && <p style={{ fontSize:14, color:C.text2, marginTop:6, lineHeight:1.5, whiteSpace:"pre-wrap" }}>{a.beschreibung}</p>}
+
+      {meldungen.map(m => (
+        <div key={m.id} style={{ marginTop:10, paddingTop:10, borderTop:`1px solid ${C.border2}` }}>
+          <p style={{ fontSize:12, color:C.text2 }}>{datumKurz(m.datum)} · <strong style={{ color:AST[m.status].color }}>{AST[m.status].label}</strong></p>
+          {m.text && <p style={{ fontSize:13, color:C.text, marginTop:2, whiteSpace:"pre-wrap" }}>{m.text}</p>}
+          <FotoAnzeige fotos={m.fotos} compact />
+        </div>
+      ))}
+
+      {!fertig && (
+        <div style={{ marginTop:14 }}>
+          <p style={{ fontSize:13, fontWeight:600, color:heuteGemeldet ? C.text2 : C.text, marginBottom:8 }}>{heuteGemeldet ? "Heute schon gemeldet. Noch etwas Neues?" : "Wie weit bist du heute?"}</p>
+          <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:8 }}>
+            {["in_arbeit", "problem", "erledigt"].map(k => (
+              <button key={k} type="button" aria-pressed={status === k} onClick={() => { setStatus(k); setErr(""); }}
+                style={{ padding:"13px 6px", borderRadius:10, fontSize:14, fontWeight:700, cursor:"pointer", border:`2px solid ${status === k ? AST[k].color : C.border2}`, background:status === k ? AST[k].bg : C.card, color:AST[k].color }}>
+                {AST[k].label}
+              </button>
+            ))}
+          </div>
+          {status && (
+            <div style={{ display:"flex", flexDirection:"column", gap:10, marginTop:10 }}>
+              <textarea value={text} onChange={e => setText(e.target.value)} rows={3} aria-label="Rückmeldung"
+                placeholder={status === "problem" ? "Was ist das Problem?" : "Was hast du heute gemacht? (optional)"} style={{ ...inp, resize:"vertical" }} />
+              <FotoUploadBlock fotos={fotos} onChange={setFotos} />
+              <button onClick={senden} disabled={saving} className="btn-p" style={{ padding:14, fontSize:15 }}>{saving ? "Wird gesendet..." : "Rückmeldung senden"}</button>
+            </div>
+          )}
+          {err && <p role="alert" style={{ marginTop:8, fontSize:13, color:"#991b1b" }}>{err}</p>}
+        </div>
+      )}
+      {heuteGemeldet && (
+        <button onClick={() => onStunden({ typ:a.typ || "", baustelle_id:a.baustelle_id || "", beschreibung:[a.titel, meldungen[0].text].filter(Boolean).join(" – ") })}
+          className="btn-g" style={{ width:"100%", padding:12, fontSize:14, marginTop:10 }}>
+          Stunden dazu eintragen
+        </button>
+      )}
+    </div>
+  );
+}
+
+function AufgabenView({ aufgaben, user, onReload, onStunden }) {
+  const [mitErledigten, setMitErledigten] = useState(false);
+  const offen    = aufgaben.filter(z => z.status !== "erledigt")
+    .sort((x, y) => (x.aufgaben.faellig_am || "9999").localeCompare(y.aufgaben.faellig_am || "9999") || x.aufgaben.ab_datum.localeCompare(y.aufgaben.ab_datum));
+  const erledigt = aufgaben.filter(z => z.status === "erledigt").sort((x, y) => y.erledigt_am.localeCompare(x.erledigt_am));
+  const heuteErledigt = erledigt.filter(z => z.aufgaben_rueckmeldungen.some(m => m.datum === heuteISO()));
+  const zeigen = [...offen, ...(mitErledigten ? erledigt : heuteErledigt)];
+
+  // Neue Aufgaben gelten als gesehen, sobald sie hier angezeigt werden
+  const neue = aufgaben.some(z => z.status === "offen");
+  useEffect(() => { if (neue) rpc("aufgaben_gesehen").catch(() => {}); }, [neue]);
+
+  return (
+    <div style={{ padding:"16px 20px", display:"flex", flexDirection:"column", gap:12 }}>
+      <PushKarte />
+      {offen.length === 0 && <p style={{ textAlign:"center", padding:"28px 0", fontSize:15, color:C.text2 }}>Keine offenen Aufgaben</p>}
+      {zeigen.map(z => <AufgabeKarte key={z.id} z={z} user={user} onGemeldet={onReload} onStunden={onStunden} />)}
+      {erledigt.length > heuteErledigt.length && (
+        <button onClick={() => setMitErledigten(v => !v)} className="btn-g" style={{ padding:12, fontSize:13 }}>
+          {mitErledigten ? "Erledigte ausblenden" : `Ältere erledigte anzeigen (${erledigt.length - heuteErledigt.length})`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ═════════════════════════════════════════════════════════════
 // MITARBEITER DASHBOARD
 // ═════════════════════════════════════════════════════════════
 function MitarbeiterDashboard({ user, onLogout }) {
-  const [mainView, setMainView]   = useState("list");
+  const [mainView, setMainView]   = useState(() => new URLSearchParams(window.location.search).get("ansicht") === "aufgaben" ? "aufgaben" : "list");
+  const [aufgaben, setAufgaben]   = useState([]);
+  const [vorgabe, setVorgabe]     = useState(null);
   const [eintraege, setEintraege] = useState([]);
   const [planung, setPlanung]     = useState([]);
   const [abwesenheit, setAbwesenheit] = useState([]);
@@ -934,7 +1104,26 @@ function MitarbeiterDashboard({ user, onLogout }) {
 
   useEffect(() => { load(); }, [load]);
 
-  if (mainView === "neu") return <NeuerEintrag user={user} onSuccess={() => { load(); setMainView("list"); }} onCancel={() => setMainView("list")} />;
+  const ladeAufgaben = useCallback(() => {
+    if (!user.controlling_employee_id) return;
+    ctrlRead("aufgaben_zuweisungen?select=*,aufgaben(*,baustellen(name)),aufgaben_rueckmeldungen(*)").then(setAufgaben).catch(() => {});
+  }, [user.controlling_employee_id]);
+
+  useEffect(() => {
+    ladeAufgaben();
+    if (PUSH_OK && Notification.permission === "granted") pushAnmelden().catch(() => {});
+    const beiNachricht = (e) => { ladeAufgaben(); if (e.data === "aufgaben-oeffnen") setMainView("aufgaben"); };
+    const beiRueckkehr = () => { if (!document.hidden) ladeAufgaben(); };
+    navigator.serviceWorker?.addEventListener("message", beiNachricht);
+    document.addEventListener("visibilitychange", beiRueckkehr);
+    return () => { navigator.serviceWorker?.removeEventListener("message", beiNachricht); document.removeEventListener("visibilitychange", beiRueckkehr); };
+  }, [ladeAufgaben]);
+  const offeneAufgaben = aufgaben.filter(z => z.status !== "erledigt").length;
+
+  if (mainView === "neu") {
+    const zurueck = () => { setMainView(vorgabe ? "aufgaben" : "list"); setVorgabe(null); };
+    return <NeuerEintrag user={user} vorgabe={vorgabe} onSuccess={() => { load(); zurueck(); }} onCancel={zurueck} />;
+  }
 
   const offene     = eintraege.filter(e => e.status === "offen").length;
   const gesamtH    = eintraege.reduce((s,e) => s+Number(e.stunden||0), 0);
@@ -979,6 +1168,7 @@ function MitarbeiterDashboard({ user, onLogout }) {
       {/* Tab Navigation */}
       <div style={{ display:"flex", background:C.card, borderBottom:`1px solid ${C.border}`, margin:"16px 0 0" }}>
         {[
+          { key:"aufgaben",  label:"✅ Aufgaben",       count: offeneAufgaben },
           { key:"list",      label:"📋 Meine Einträge", count: eintraege.length },
           { key:"kalender",  label:"📅 Mein Kalender",  count: null },
         ].map(tab => (
@@ -986,17 +1176,20 @@ function MitarbeiterDashboard({ user, onLogout }) {
             style={{ flex:1, padding:"12px 8px", border:"none", background:"none", cursor:"pointer", fontSize:13, fontWeight:mainView===tab.key ? 700 : 500, color:mainView===tab.key ? C.accent : C.text3, borderBottom:mainView===tab.key ? `2px solid ${C.accent}` : "2px solid transparent", transition:"all .15s" }}>
             {tab.label}
             {tab.count !== null && tab.count > 0 && (
-              <span style={{ marginLeft:6, minWidth:18, height:18, background:C.border2, color:C.text2, borderRadius:99, fontSize:10, fontWeight:800, display:"inline-flex", alignItems:"center", justifyContent:"center", padding:"0 5px" }}>{tab.count}</span>
+              <span style={{ marginLeft:6, minWidth:18, height:18, background:tab.key==="aufgaben" ? C.accent : C.border2, color:tab.key==="aufgaben" ? "#fff" : C.text2, borderRadius:99, fontSize:10, fontWeight:800, display:"inline-flex", alignItems:"center", justifyContent:"center", padding:"0 5px" }}>{tab.count}</span>
             )}
           </button>
         ))}
       </div>
 
       {/* Content */}
-      {mainView === "kalender" ? (
+      {mainView === "aufgaben" ? (
+        <AufgabenView aufgaben={aufgaben} user={user} onReload={ladeAufgaben} onStunden={(v) => { setVorgabe(v); setMainView("neu"); }} />
+      ) : mainView === "kalender" ? (
         loading ? <Spinner /> : <KalenderView eintraege={eintraege} planung={planung} abwesenheit={abwesenheit} />
       ) : (
         <div style={{ padding:"16px 20px" }}>
+          {PUSH_OK && Notification.permission === "default" && <div style={{ marginBottom:12 }}><PushKarte /></div>}
           {loading ? <Spinner /> : eintraege.length === 0 ? (
             <div style={{ textAlign:"center", padding:"48px 0" }}>
               <p style={{ fontSize:40, marginBottom:12 }}>📋</p>
@@ -1207,7 +1400,7 @@ export default function App() {
   });
 
   const login  = (u) => { setUser(u); setView(u.rolle==="admin"?"admin":"dashboard"); };
-  const logout = ()  => { clearSession(); setUser(null); setView(null); };
+  const logout = async () => { await pushAbmelden().catch(() => {}); clearSession(); setUser(null); setView(null); };
 
   if (!user) return <LoginScreen onLogin={login} />;
 
