@@ -737,9 +737,9 @@ function LoginScreen({ onLogin }) {
 // ═════════════════════════════════════════════════════════════
 // NEUER EINTRAG
 // ═════════════════════════════════════════════════════════════
-function NeuerEintrag({ user, vorgabe, onSuccess, onCancel }) {
+function NeuerEintrag({ user, onSuccess, onCancel }) {
   const [baustellen, setBaustellen] = useState([]);
-  const [form, setForm] = useState({ datum:new Date().toISOString().split("T")[0], typ:"", baustelle_id:"", beschreibung:"", stunden:"", material:"", material_kosten:"", ...vorgabe });
+  const [form, setForm] = useState({ datum:new Date().toISOString().split("T")[0], typ:"", baustelle_id:"", beschreibung:"", stunden:"", material:"", material_kosten:"" });
   const [fotos, setFotos]   = useState([]);
   const [saving, setSaving] = useState(false);
   const [err, setErr]       = useState("");
@@ -964,14 +964,16 @@ function PushKarte() {
   );
 }
 
-function AufgabeKarte({ z, user, onGemeldet, onStunden }) {
+function AufgabeKarte({ z, user, onGemeldet }) {
   const [status, setStatus] = useState("");
   const [text, setText]     = useState("");
   const [fotos, setFotos]   = useState([]);
   const [saving, setSaving] = useState(false);
   const [err, setErr]       = useState("");
   const a = z.aufgaben, heute = heuteISO();
-  const meldungen = [...z.aufgaben_rueckmeldungen].sort((x, y) => y.erstellt_am.localeCompare(x.erstellt_am));
+  const [datum, setDatum]     = useState(heute);
+  const [stunden, setStunden] = useState("");
+  const meldungen = [...z.aufgaben_rueckmeldungen].sort((x, y) => y.datum.localeCompare(x.datum) || y.erstellt_am.localeCompare(x.erstellt_am));
   const fertig = z.status === "erledigt";
   const ueberfaellig = !fertig && a.faellig_am && a.faellig_am < heute;
   const heuteGemeldet = meldungen.some(m => m.datum === heute);
@@ -979,12 +981,13 @@ function AufgabeKarte({ z, user, onGemeldet, onStunden }) {
 
   const senden = async () => {
     if (status === "problem" && !text.trim()) return setErr("Bitte das Problem kurz beschreiben");
+    if (stunden && !(Number(stunden) > 0 && Number(stunden) <= 24)) return setErr("Bitte gültige Stunden eingeben");
     setSaving(true); setErr("");
     try {
       const hochgeladen = [];
       for (const f of fotos) hochgeladen.push({ url: await uploadFoto(f.file, user.id), label:f.label });
-      await rpc("aufgabe_rueckmelden", { p_zuweisung:z.id, p_status:status, p_text:text, p_fotos:hochgeladen });
-      setStatus(""); setText(""); setFotos([]);
+      await rpc("aufgabe_rueckmelden", { p_zuweisung:z.id, p_status:status, p_text:text, p_fotos:hochgeladen, p_datum:datum, p_stunden:stunden ? Number(stunden) : null });
+      setStatus(""); setText(""); setFotos([]); setStunden(""); setDatum(heuteISO());
       onGemeldet();
     } catch (e) { setErr(e.message); }
     finally { setSaving(false); }
@@ -1004,7 +1007,7 @@ function AufgabeKarte({ z, user, onGemeldet, onStunden }) {
 
       {meldungen.map(m => (
         <div key={m.id} style={{ marginTop:10, paddingTop:10, borderTop:`1px solid ${C.border2}` }}>
-          <p style={{ fontSize:12, color:C.text2 }}>{datumKurz(m.datum)} · <strong style={{ color:AST[m.status].color }}>{AST[m.status].label}</strong></p>
+          <p style={{ fontSize:12, color:C.text2 }}>{datumKurz(m.datum)} · <strong style={{ color:AST[m.status].color }}>{AST[m.status].label}</strong>{m.stunden && <> · <strong style={{ color:C.text }}>{Number(m.stunden).toLocaleString("de-DE")} h</strong> {m.hw_zeiteintraege ? ST[m.hw_zeiteintraege.status].label : "gelöscht"}</>}</p>
           {m.text && <p style={{ fontSize:13, color:C.text, marginTop:2, whiteSpace:"pre-wrap" }}>{m.text}</p>}
           <FotoAnzeige fotos={m.fotos} compact />
         </div>
@@ -1012,7 +1015,7 @@ function AufgabeKarte({ z, user, onGemeldet, onStunden }) {
 
       {!fertig && (
         <div style={{ marginTop:14 }}>
-          <p style={{ fontSize:13, fontWeight:600, color:heuteGemeldet ? C.text2 : C.text, marginBottom:8 }}>{heuteGemeldet ? "Heute schon gemeldet. Noch etwas Neues?" : "Wie weit bist du heute?"}</p>
+          <p style={{ fontSize:13, fontWeight:600, color:heuteGemeldet ? C.text2 : C.text, marginBottom:8 }}>{heuteGemeldet ? "Heute schon gemeldet. Noch etwas Neues?" : "Wie weit bist du?"}</p>
           <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:8 }}>
             {["in_arbeit", "problem", "erledigt"].map(k => (
               <button key={k} type="button" aria-pressed={status === k} onClick={() => { setStatus(k); setErr(""); }}
@@ -1023,8 +1026,17 @@ function AufgabeKarte({ z, user, onGemeldet, onStunden }) {
           </div>
           {status && (
             <div style={{ display:"flex", flexDirection:"column", gap:10, marginTop:10 }}>
+              <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:10 }}>
+                <label style={{ fontSize:13, fontWeight:600, color:C.text2 }}>Tag
+                  <input type="date" value={datum} min={a.ab_datum < heute ? a.ab_datum : heute} max={heute} onChange={e => e.target.value && setDatum(e.target.value)} style={{ ...inp, marginTop:4 }} />
+                </label>
+                <label style={{ fontSize:13, fontWeight:600, color:C.text2 }}>Stunden an diesem Tag
+                  <input type="number" inputMode="decimal" value={stunden} onChange={e => setStunden(e.target.value)} placeholder="z.B. 3.5" step="0.25" min="0.25" max="24" style={{ ...inp, marginTop:4 }} />
+                </label>
+              </div>
+              {stunden && <p style={{ fontSize:12, color:C.text2 }}>Die Stunden gehen direkt zur Freigabe. Bitte nicht noch einmal unter „Neuer Eintrag“ eintragen.</p>}
               <textarea value={text} onChange={e => setText(e.target.value)} rows={3} aria-label="Rückmeldung"
-                placeholder={status === "problem" ? "Was ist das Problem?" : "Was hast du heute gemacht? (optional)"} style={{ ...inp, resize:"vertical" }} />
+                placeholder={status === "problem" ? "Was ist das Problem?" : "Was hast du gemacht? (optional)"} style={{ ...inp, resize:"vertical" }} />
               <FotoUploadBlock fotos={fotos} onChange={setFotos} />
               <button onClick={senden} disabled={saving} className="btn-p" style={{ padding:14, fontSize:15 }}>{saving ? "Wird gesendet..." : "Rückmeldung senden"}</button>
             </div>
@@ -1032,17 +1044,11 @@ function AufgabeKarte({ z, user, onGemeldet, onStunden }) {
           {err && <p role="alert" style={{ marginTop:8, fontSize:13, color:"#991b1b" }}>{err}</p>}
         </div>
       )}
-      {heuteGemeldet && (
-        <button onClick={() => onStunden({ typ:a.typ || "", baustelle_id:a.baustelle_id || "", beschreibung:[a.titel, meldungen[0].text].filter(Boolean).join(" – ") })}
-          className="btn-g" style={{ width:"100%", padding:12, fontSize:14, marginTop:10 }}>
-          Stunden dazu eintragen
-        </button>
-      )}
     </div>
   );
 }
 
-function AufgabenView({ aufgaben, user, onReload, onStunden }) {
+function AufgabenView({ aufgaben, user, onReload }) {
   const [mitErledigten, setMitErledigten] = useState(false);
   const offen    = aufgaben.filter(z => z.status !== "erledigt")
     .sort((x, y) => (x.aufgaben.faellig_am || "9999").localeCompare(y.aufgaben.faellig_am || "9999") || x.aufgaben.ab_datum.localeCompare(y.aufgaben.ab_datum));
@@ -1058,7 +1064,7 @@ function AufgabenView({ aufgaben, user, onReload, onStunden }) {
     <div style={{ padding:"16px 20px", display:"flex", flexDirection:"column", gap:12 }}>
       <PushKarte />
       {offen.length === 0 && <p style={{ textAlign:"center", padding:"28px 0", fontSize:15, color:C.text2 }}>Keine offenen Aufgaben</p>}
-      {zeigen.map(z => <AufgabeKarte key={z.id} z={z} user={user} onGemeldet={onReload} onStunden={onStunden} />)}
+      {zeigen.map(z => <AufgabeKarte key={z.id} z={z} user={user} onGemeldet={onReload} />)}
       {erledigt.length > heuteErledigt.length && (
         <button onClick={() => setMitErledigten(v => !v)} className="btn-g" style={{ padding:12, fontSize:13 }}>
           {mitErledigten ? "Erledigte ausblenden" : `Ältere erledigte anzeigen (${erledigt.length - heuteErledigt.length})`}
@@ -1074,7 +1080,6 @@ function AufgabenView({ aufgaben, user, onReload, onStunden }) {
 function MitarbeiterDashboard({ user, onLogout }) {
   const [mainView, setMainView]   = useState(() => new URLSearchParams(window.location.search).get("ansicht") === "aufgaben" ? "aufgaben" : "list");
   const [aufgaben, setAufgaben]   = useState([]);
-  const [vorgabe, setVorgabe]     = useState(null);
   const [eintraege, setEintraege] = useState([]);
   const [planung, setPlanung]     = useState([]);
   const [abwesenheit, setAbwesenheit] = useState([]);
@@ -1106,7 +1111,7 @@ function MitarbeiterDashboard({ user, onLogout }) {
 
   const ladeAufgaben = useCallback(() => {
     if (!user.controlling_employee_id) return;
-    ctrlRead("aufgaben_zuweisungen?select=*,aufgaben(*,baustellen(name)),aufgaben_rueckmeldungen(*)").then(setAufgaben).catch(() => {});
+    ctrlRead("aufgaben_zuweisungen?select=*,aufgaben(*,baustellen(name)),aufgaben_rueckmeldungen(*,hw_zeiteintraege(status))").then(setAufgaben).catch(() => {});
   }, [user.controlling_employee_id]);
 
   useEffect(() => {
@@ -1120,10 +1125,7 @@ function MitarbeiterDashboard({ user, onLogout }) {
   }, [ladeAufgaben]);
   const offeneAufgaben = aufgaben.filter(z => z.status !== "erledigt").length;
 
-  if (mainView === "neu") {
-    const zurueck = () => { setMainView(vorgabe ? "aufgaben" : "list"); setVorgabe(null); };
-    return <NeuerEintrag user={user} vorgabe={vorgabe} onSuccess={() => { load(); zurueck(); }} onCancel={zurueck} />;
-  }
+  if (mainView === "neu") return <NeuerEintrag user={user} onSuccess={() => { load(); setMainView("list"); }} onCancel={() => setMainView("list")} />;
 
   const offene     = eintraege.filter(e => e.status === "offen").length;
   const gesamtH    = eintraege.reduce((s,e) => s+Number(e.stunden||0), 0);
@@ -1184,7 +1186,7 @@ function MitarbeiterDashboard({ user, onLogout }) {
 
       {/* Content */}
       {mainView === "aufgaben" ? (
-        <AufgabenView aufgaben={aufgaben} user={user} onReload={ladeAufgaben} onStunden={(v) => { setVorgabe(v); setMainView("neu"); }} />
+        <AufgabenView aufgaben={aufgaben} user={user} onReload={() => { ladeAufgaben(); load(); }} />
       ) : mainView === "kalender" ? (
         loading ? <Spinner /> : <KalenderView eintraege={eintraege} planung={planung} abwesenheit={abwesenheit} />
       ) : (
